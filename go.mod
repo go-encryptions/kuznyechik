@@ -3,6 +3,7 @@ module github.com/go-encryptions/kuznyechik
 go 1.27.1
 
 require (
+	github.com/go-encryptions/blocktest v0.1.0
 	github.com/go-encryptions/gostpi v0.1.0
 	github.com/spf13/cobra v1.10.2
 )

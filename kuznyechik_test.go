@@ -1,105 +1,30 @@
 package kuznyechik
 
 import (
-	"bufio"
 	"bytes"
-	"crypto/cipher"
 	"encoding/hex"
-	"errors"
-	"os"
-	"strings"
 	"testing"
+
+	"github.com/go-encryptions/blocktest"
 )
-
-func unhex(t testing.TB, s string) []byte {
-	t.Helper()
-	b, err := hex.DecodeString(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
-type vector struct{ key, in, out []byte }
-
-// readVectors parses Botan's "Key = / In = / Out =" format.
-func readVectors(t testing.TB, path string) []vector {
-	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	var vs []vector
-	var cur vector
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		name, val, ok := strings.Cut(line, " = ")
-		if !ok {
-			continue
-		}
-		b := unhex(t, val)
-		switch name {
-		case "Key":
-			cur = vector{key: b}
-		case "In":
-			cur.in = b
-		case "Out":
-			cur.out = b
-			vs = append(vs, cur)
-		}
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return vs
-}
-
-func checkVectors(t *testing.T, path string, wantMin int) {
-	vs := readVectors(t, path)
-	if len(vs) < wantMin {
-		t.Fatalf("%s: only %d vectors parsed, want at least %d", path, len(vs), wantMin)
-	}
-	for _, v := range vs {
-		c, err := NewCipher(v.key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(v.in) != 16 || len(v.out) != 16 {
-			t.Fatalf("bad vector lengths %d/%d", len(v.in), len(v.out))
-		}
-		got := make([]byte, 16)
-		c.Encrypt(got, v.in)
-		if !bytes.Equal(got, v.out) {
-			t.Fatalf("key %x: encrypt = %x, want %x", v.key, got, v.out)
-		}
-		c.Decrypt(got, v.out)
-		if !bytes.Equal(got, v.in) {
-			t.Fatalf("key %x: decrypt = %x, want %x", v.key, got, v.in)
-		}
-	}
-	t.Logf("%s: %d vectors", path, len(vs))
-}
 
 // Botan's src/tests/data/block/kuznyechik.vec: the RFC 7801 vector and 64
 // random ones from Markku-Juhani Saarinen's 8-bit implementation.
 func TestBotanVectors(t *testing.T) {
-	checkVectors(t, "testdata/botan-kuznyechik.vec", 65)
+	blocktest.CheckVectors(t, NewCipher, "testdata/botan-kuznyechik.vec", 65)
 }
 
 // Differential corpus produced by internal/genbotan from the installed
 // `botan cipher` (Kuznyechik/CBC/NoPadding with a zero IV on one block).
 func TestBotanDifferential(t *testing.T) {
-	checkVectors(t, "testdata/botan-diff.vec", 500)
+	blocktest.CheckVectors(t, NewCipher, "testdata/botan-diff.vec", 500)
 }
 
 // RFC 7801 section 5.5 and 5.6.
 func TestRFC7801(t *testing.T) {
-	key := unhex(t, "8899aabbccddeeff0011223344556677fedcba98765432100123456789abcdef")
-	pt := unhex(t, "1122334455667700ffeeddccbbaa9988")
-	ct := unhex(t, "7f679d90bebc24305a468d42b9d4edcd")
+	key := blocktest.Unhex(t, "8899aabbccddeeff0011223344556677fedcba98765432100123456789abcdef")
+	pt := blocktest.Unhex(t, "1122334455667700ffeeddccbbaa9988")
+	ct := blocktest.Unhex(t, "7f679d90bebc24305a468d42b9d4edcd")
 	c, err := NewCipher(key)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +49,7 @@ func TestRFC7801Transformations(t *testing.T) {
 		{"559d8dd7bd06cbfe7e7b262523280d39", "0c3322fed531e4630d80ef5c5a81c50b"},
 		{"0c3322fed531e4630d80ef5c5a81c50b", "23ae65633f842d29c5df529c13f5acda"},
 	} {
-		in := unhex(t, v[0])
+		in := blocktest.Unhex(t, v[0])
 		for i := range in {
 			in[i] = pi[in[i]]
 		}
@@ -145,7 +70,7 @@ func TestRFC7801Transformations(t *testing.T) {
 		{"64a59400000000000000000000000000", "0d64a594000000000000000000000000"},
 	} {
 		var a [16]byte
-		copy(a[:], unhex(t, v[0]))
+		copy(a[:], blocktest.Unhex(t, v[0]))
 		rfun(&a)
 		if hex.EncodeToString(a[:]) != v[1] {
 			t.Errorf("R(%s) = %x, want %s", v[0], a, v[1])
@@ -162,7 +87,7 @@ func TestRFC7801Transformations(t *testing.T) {
 		{"0e93691a0cfc60408b7b68f66b513c13", "e6a8094fee0aa204fd97bcb0b44b8580"},
 	} {
 		var a [16]byte
-		copy(a[:], unhex(t, v[0]))
+		copy(a[:], blocktest.Unhex(t, v[0]))
 		lbig(&a)
 		if hex.EncodeToString(a[:]) != v[1] {
 			t.Errorf("L(%s) = %x, want %s", v[0], a, v[1])
@@ -184,12 +109,12 @@ func TestRFC7801KeySchedule(t *testing.T) {
 		"c9e8819dc73ba5ae50f5b570561a6a07", "f6593616e6055689adfba18027aa2a08",
 	} {
 		var a [16]byte
-		copy(a[:], unhex(t, s))
+		copy(a[:], blocktest.Unhex(t, s))
 		if words(&a) != rc[i] {
 			t.Errorf("C_%d mismatch", i+1)
 		}
 	}
-	b, err := NewCipher(unhex(t, "8899aabbccddeeff0011223344556677fedcba98765432100123456789abcdef"))
+	b, err := NewCipher(blocktest.Unhex(t, "8899aabbccddeeff0011223344556677fedcba98765432100123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +127,7 @@ func TestRFC7801KeySchedule(t *testing.T) {
 		"bb44e25378c73123a5f32f73cdb6e517", "72e9dd7416bcf45b755dbaa88e4a4043",
 	} {
 		var a [16]byte
-		copy(a[:], unhex(t, s))
+		copy(a[:], blocktest.Unhex(t, s))
 		if words(&a) != c.ek[i] {
 			t.Errorf("K_%d = %x, want %s", i+1, c.ek[i], s)
 		}
@@ -210,68 +135,17 @@ func TestRFC7801KeySchedule(t *testing.T) {
 }
 
 func TestKeySize(t *testing.T) {
-	for n := 0; n <= 64; n++ {
-		c, err := NewCipher(make([]byte, n))
-		if n == 32 {
-			if err != nil || c.BlockSize() != 16 {
-				t.Fatalf("key %d: %v", n, err)
-			}
-			continue
-		}
-		var kse KeySizeError
-		if c != nil || !errors.As(err, &kse) || int(kse) != n {
-			t.Fatalf("key %d: got %v, %v", n, c, err)
-		}
-		if !strings.Contains(err.Error(), "invalid key size") {
-			t.Fatal(err)
-		}
-	}
+	blocktest.KeySizes[KeySizeError](t, NewCipher, 64, 32)
 }
 
 func TestPanics(t *testing.T) {
 	c, _ := NewCipher(make([]byte, 32))
-	for name, f := range map[string]func(){
-		"enc short src": func() { c.Encrypt(make([]byte, 16), make([]byte, 15)) },
-		"enc short dst": func() { c.Encrypt(make([]byte, 15), make([]byte, 16)) },
-		"dec short src": func() { c.Decrypt(make([]byte, 16), make([]byte, 15)) },
-		"dec short dst": func() { c.Decrypt(make([]byte, 15), make([]byte, 16)) },
-	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: no panic", name)
-				}
-			}()
-			f()
-		}()
-	}
+	blocktest.Panics(t, c)
 }
 
 func TestInPlace(t *testing.T) {
-	key := []byte("0123456789abcdef0123456789abcdef")
-	c, _ := NewCipher(key)
-	pt := []byte("sixteen byte blk")
-	want := make([]byte, 16)
-	c.Encrypt(want, pt)
-	buf := append([]byte(nil), pt...)
-	c.Encrypt(buf, buf)
-	if !bytes.Equal(buf, want) {
-		t.Fatal("in-place encrypt differs")
-	}
-	c.Decrypt(buf, buf)
-	if !bytes.Equal(buf, pt) {
-		t.Fatal("in-place decrypt differs")
-	}
-}
-
-func roundTrip(t testing.TB, c cipher.Block, p []byte) {
-	ct := make([]byte, 16)
-	c.Encrypt(ct, p)
-	back := make([]byte, 16)
-	c.Decrypt(back, ct)
-	if !bytes.Equal(back, p) {
-		t.Fatalf("round trip failed: %x -> %x -> %x", p, ct, back)
-	}
+	c, _ := NewCipher([]byte("0123456789abcdef0123456789abcdef"))
+	blocktest.InPlace(t, c)
 }
 
 func FuzzRoundTrip(f *testing.F) {
@@ -292,32 +166,13 @@ func FuzzRoundTrip(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		roundTrip(t, c, block[:16])
-		// Encrypt must be a function of the block alone.
-		a, b := make([]byte, 16), make([]byte, 16)
-		c.Encrypt(a, block[:16])
-		c.Encrypt(b, block[:16])
-		if !bytes.Equal(a, b) {
-			t.Fatal("encrypt not deterministic")
-		}
+		blocktest.RoundTrip(t, c, block)
 	})
 }
 
 func benchBlock(b *testing.B, dec bool) {
 	c, _ := NewCipher(bytes.Repeat([]byte{7}, 32))
-	buf := make([]byte, 4096)
-	b.SetBytes(int64(len(buf)))
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		for o := 0; o < len(buf); o += 16 {
-			if dec {
-				c.Decrypt(buf[o:o+16], buf[o:o+16])
-			} else {
-				c.Encrypt(buf[o:o+16], buf[o:o+16])
-			}
-		}
-	}
+	blocktest.BenchBlock(b, c, 4096, dec)
 }
 
 func BenchmarkEncrypt(b *testing.B) { benchBlock(b, false) }
